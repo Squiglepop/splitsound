@@ -213,6 +213,7 @@
   var manualNudge = 0, manualDebt = 0, manualBusy = false;
   var dragging = false;
   var castLib = 'not loaded', castStateName = '-', castError = '';
+  var visChangedAt = 0, bgTries = 0, lastBgTry = 0, bgNote = 'not tested yet';
   var wakeLock = null;
 
   // ---------- phone player position tracking ----------
@@ -258,6 +259,28 @@
   engine.adj = Number(store('ss_adj')) || 0;
 
   function own() { ownUntil = Date.now() + 1200; }
+
+  // ---------- leaving Chrome ----------
+  // When the page is hidden the browser pauses the video. That is not you tapping pause, so it must not
+  // pause the TV. We also ask the player to carry on a few times: with YouTube Premium signed in it may
+  // keep playing in the background; without it YouTube stops it again and we leave it stopped.
+  function pageHidden() { return document.visibilityState === 'hidden'; }
+  function justChangedVisibility() { return pageHidden() || Date.now() - visChangedAt < 1500; }
+  function tryBackgroundResume() {
+    var now = Date.now();
+    if (!pageHidden() || bgTries >= 3 || now - lastBgTry < 1200) return false;
+    bgTries++; lastBgTry = now;
+    own();
+    try { phone.playVideo(); } catch (e) {}
+    bgNote = 'paused when hidden; resume tries: ' + bgTries;
+    return true;
+  }
+  document.addEventListener('visibilitychange', function () {
+    visChangedAt = Date.now();
+    if (pageHidden()) { bgTries = 0; lastBgTry = 0; }
+    engine.coarse = pageHidden();     // timers are unreliable in the background: only do big corrections
+    engine.reset(pageHidden() ? 0 : 800);
+  });
 
   // ---------- YouTube player on the phone ----------
   window.onYouTubeIframeAPIReady = function () {
@@ -306,8 +329,17 @@
     updateWakeLock();
     renderTransport();
 
+    if (pageHidden()) {
+      if (phoneState === 1) bgNote = 'playing in the background (tries used: ' + bgTries + ')';
+      else if (phoneState === 2 && prev === 1 && Date.now() > ownUntil && (!session || (tv && tv.s === 1))) {
+        setTimeout(function () {
+          if (pageHidden() && phoneState === 2) tryBackgroundResume();
+        }, 300);
+      } else if (phoneState === 2 && bgTries >= 3) bgNote = 'stopped by YouTube in the background after 3 tries';
+    }
+
     // A change we did not cause = the user tapped the video itself. Pass it on to the TV.
-    if (session && Date.now() > ownUntil && tv) {
+    if (session && Date.now() > ownUntil && tv && !justChangedVisibility()) {
       if (phoneState === 2 && tv.s === 1 && prev === 1) { userHold = Date.now() + 1500; sendTv({ t: 'pause' }); }
       else if (phoneState === 1 && tv.s === 2) { userHold = Date.now() + 1500; sendTv({ t: 'play' }); }
     }
@@ -368,7 +400,10 @@
     if (now > userHold && phoneReady && phoneVid && m.v === phoneVid) {
       if (m.s === 3) { if (!tvBufSince) tvBufSince = now; } else tvBufSince = 0;
       var phonePlaying = (phoneState === 1 || phoneState === 3);
-      if (m.s === 1 && !phonePlaying) { own(); phone.playVideo(); }
+      if (m.s === 1 && !phonePlaying) {
+        if (pageHidden()) tryBackgroundResume();
+        else { own(); phone.playVideo(); }
+      }
       else if (m.s === 2 && phonePlaying) { own(); phone.pauseVideo(); }
       else if (m.s === 3 && phonePlaying && now - tvBufSince > 700) { own(); phone.pauseVideo(); }
     }
@@ -659,6 +694,7 @@
       'cast library:  ' + castLib,
       'cast state:    ' + castStateName + (castError ? '   last error: ' + castError : ''),
       'browser:       ' + browserName().name,
+      'background:    ' + bgNote,
       'tv state:      ' + (tv ? tv.s : '-') + '   phone state: ' + phoneState,
       'tv video:      ' + (tv && tv.v ? tv.v : '-'),
       'round trip:    ' + (best ? best.rtt + ' ms' : '-'),

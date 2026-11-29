@@ -42,6 +42,7 @@
     this.afterSeek = false;
     this.lastMed = null;
     this.nudgeToken = 0;
+    this.coarse = false;    // true = only make big corrections (used while the page is in the background)
   }
 
   SyncEngine.prototype.reset = function (holdMs) {
@@ -80,7 +81,7 @@
       return;
     }
 
-    if (abs > NUDGE_THRESHOLD) {
+    if (abs > NUDGE_THRESHOLD && !this.coarse) {
       var rate = med > 0 ? 0.75 : 1.25;
       var rates = io.rates() || [];
       if (rates.indexOf(rate) < 0) {
