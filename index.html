@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="theme-color" content="#0f1115">
+<title>SplitSound</title>
+<style>
+  :root {
+    --bg: #0f1115; --card: #181b22; --line: #2a2f3a; --text: #e8eaed; --dim: #9aa0a6;
+    --accent: #8ab4f8; --good: #81c995; --warn: #fdd663; --bad: #f28b82;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+               font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { padding: 12px 12px calc(24px + env(safe-area-inset-bottom)); max-width: 560px; margin: 0 auto; }
+  header { display: flex; align-items: center; gap: 10px; margin: 4px 0 12px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0; flex: 1; letter-spacing: -0.2px; }
+  h2 { font-size: 13px; font-weight: 600; margin: 0 0 10px; color: var(--dim);
+       text-transform: uppercase; letter-spacing: 0.6px; }
+  #pill { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line);
+          color: var(--dim); white-space: nowrap; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; }
+  #pill.on { color: var(--good); border-color: var(--good); }
+  google-cast-launcher { width: 34px; height: 34px; cursor: pointer; flex: none;
+                         --connected-color: #81c995; --disconnected-color: #e8eaed; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+          padding: 14px; margin-bottom: 12px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row + .row { margin-top: 8px; }
+  input[type=text], input[type=url] { flex: 1; min-width: 0; height: 46px; padding: 0 12px; font-size: 16px;
+          color: var(--text); background: #0c0e12; border: 1px solid var(--line); border-radius: 10px; }
+  input:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button { height: 46px; padding: 0 14px; font-size: 15px; font-weight: 600; color: var(--text);
+           background: #232834; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+  button:active { background: #2d3442; }
+  button.primary { background: var(--accent); color: #0b1220; border-color: var(--accent); }
+  button.wide { flex: 1; }
+  button:disabled { opacity: 0.45; }
+  #pwrap { position: relative; width: 100%; padding-top: 56.25%; background: #000; border-radius: 14px;
+           overflow: hidden; margin-bottom: 12px; border: 1px solid var(--line); }
+  #pwrap iframe, #player { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; }
+  #msg { margin: 10px 0 0; font-size: 14px; color: var(--warn); min-height: 0; }
+  #msg:empty { display: none; }
+  input[type=range] { width: 100%; margin: 4px 0 2px; accent-color: var(--accent); height: 28px; }
+  .times { display: flex; justify-content: space-between; font-size: 13px; color: var(--dim);
+           font-variant-numeric: tabular-nums; }
+  #syncLine { font-size: 17px; font-weight: 600; margin: 0 0 2px; }
+  #syncLine.good { color: var(--good); } #syncLine.busy { color: var(--warn); } #syncLine.off { color: var(--dim); }
+  #syncSub { font-size: 13px; color: var(--dim); margin: 0 0 12px; font-variant-numeric: tabular-nums; }
+  .label { font-size: 14px; color: var(--dim); margin: 10px 0 6px; }
+  .small { font-size: 13px; color: var(--dim); margin: 8px 0 0; }
+  a { color: var(--accent); }
+  details summary { cursor: pointer; font-size: 14px; color: var(--dim); }
+  pre { font-size: 12px; white-space: pre-wrap; color: var(--dim); margin: 10px 0 0; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>SplitSound</h1>
+  <span id="pill">Phone only</span>
+  <google-cast-launcher id="castBtn" class="hidden" aria-label="Cast to TV"></google-cast-launcher>
+</header>
+
+<section class="card">
+  <div class="row">
+    <input id="url" type="url" inputmode="url" autocomplete="off" placeholder="Paste a YouTube link" aria-label="YouTube link">
+    <button id="pasteBtn" type="button">Paste</button>
+  </div>
+  <div class="row">
+    <button id="loadBtn" type="button" class="primary wide">Load video</button>
+  </div>
+  <p id="msg" role="status"></p>
+</section>
+
+<div id="pwrap"><div id="player"></div></div>
+
+<section class="card">
+  <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Position">
+  <div class="times"><span id="tNow">0:00</span><span id="tDur">0:00</span></div>
+  <div class="row" style="margin-top:10px">
+    <button id="backBtn" type="button" class="wide">-10 s</button>
+    <button id="playBtn" type="button" class="primary wide">Play</button>
+    <button id="fwdBtn" type="button" class="wide">+10 s</button>
+  </div>
+</section>
+
+<section class="card">
+  <h2>Lip sync</h2>
+  <p id="syncLine" class="off">Not connected to a TV</p>
+  <p id="syncSub">Manual mode: start the video on the TV yourself, mute the TV, then nudge.</p>
+
+  <div class="label">Sound comes <b>after</b> the lips move:</div>
+  <div class="row">
+    <button type="button" class="wide" data-nudge="25">Earlier 25 ms</button>
+    <button type="button" class="wide" data-nudge="100">Earlier 100</button>
+    <button type="button" class="wide" data-nudge="500">Earlier 500</button>
+  </div>
+  <div class="label">Sound comes <b>before</b> the lips move:</div>
+  <div class="row">
+    <button type="button" class="wide" data-nudge="-25">Later 25 ms</button>
+    <button type="button" class="wide" data-nudge="-100">Later 100</button>
+    <button type="button" class="wide" data-nudge="-500">Later 500</button>
+  </div>
+  <div class="row" style="margin-top:12px">
+    <span id="adjText" class="small" style="flex:1;margin:0">Offset: 0 ms</span>
+    <button id="adjReset" type="button">Reset</button>
+  </div>
+</section>
+
+<section class="card" id="setup">
+  <h2>TV connection</h2>
+  <p class="small" style="margin-top:0" id="setupText">
+    To put the picture on the TV automatically, enter your Google Cast App ID (8 letters and numbers
+    from the Cast developer console). Without it this page still works in manual mode.
+  </p>
+  <div class="row" style="margin-top:10px">
+    <input id="appId" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false"
+           maxlength="8" placeholder="App ID, e.g. 1A2B3C4D" aria-label="Cast App ID">
+    <button id="appSave" type="button">Save</button>
+  </div>
+  <p id="castNote" class="small"></p>
+</section>
+
+<details class="card">
+  <summary>Diagnostics</summary>
+  <pre id="dbg">-</pre>
+</details>
+
+<script src="sync-engine.js"></script>
+<script>
+/*
+ * Phone side of SplitSound.
+ * Plays the YouTube video WITH sound on this phone and keeps it in step with the muted copy on the TV.
+ *
+ * Two modes:
+ *   Connected - a Cast App ID is saved and you have tapped the Cast button. The TV page reports its
+ *               position and this page follows it automatically.
+ *   Manual    - no TV connection. You cast with the normal YouTube app, mute the TV, play the same
+ *               video here and use the nudge buttons to line it up by ear.
+ */
+(function () {
+  'use strict';
+
+  var NS = 'urn:x-cast:app.splitsound.sync';
+  var $ = function (id) { return document.getElementById(id); };
+
+  // ---------- small helpers ----------
+  function store(key, val) {
+    try {
+      if (val === undefined) return localStorage.getItem(key);
+      localStorage.setItem(key, val);
+    } catch (e) {}
+    return null;
+  }
+  function fmt(sec) {
+    sec = Math.max(0, Math.floor(sec || 0));
+    var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (s < 10 ? '0' : '') + s;
+  }
+  function ms(sec) { var v = Math.round(sec * 1000); return (v > 0 ? '+' : '') + v + ' ms'; }
+  function say(text) { $('msg').textContent = text || ''; }
+
+  function parseLink(text) {
+    text = (text || '').trim();
+    var id = null, start = 0, m;
+    if (/^[A-Za-z0-9_-]{11}$/.test(text)) id = text;
+    else {
+      m = text.match(/(?:[?&]v=|youtu[.]be[/]|[/]shorts[/]|[/]embed[/]|[/]live[/])([A-Za-z0-9_-]{11})/);
+      if (m) id = m[1];
+    }
+    m = text.match(/[?&#]t=(?:([0-9]+)h)?(?:([0-9]+)m)?([0-9]+)?s?/);
+    if (m) start = (Number(m[1]) || 0) * 3600 + (Number(m[2]) || 0) * 60 + (Number(m[3]) || 0);
+    return id ? { id: id, start: start } : null;
+  }
+
+  // ---------- state ----------
+  var params = new URLSearchParams(location.search);
+  var APP_ID = (params.get('app') || store('ss_app') || '').toUpperCase().trim();
+  if (!/^[A-F0-9]{8}$/.test(APP_ID)) APP_ID = '';
+  if (APP_ID) store('ss_app', APP_ID);
+
+  var phone = null, phoneReady = false;
+  var phoneState = -1, phoneRate = 1, phoneVid = null;
+  var pLast = 0, pAt = 0;               // last position the phone player reported, and when
+  var ownUntil = 0;                     // "this state change was caused by our code, not a tap"
+  var userHold = 0;                     // pause follower logic briefly after the user gives a command
+  var loadHold = 0;
+  var pendingLoad = null;
+
+  var session = null;
+  var tv = null, tvAt = 0;              // last status from the TV
+  var tvBufSince = 0;
+  var clockOff = 0, clockOk = false, clockSamples = [];
+  var pingTimer = null;
+  var lastReport = null;
+  var manualNudge = 0, manualDebt = 0, manualBusy = false;
+  var dragging = false;
+  var wakeLock = null;
+
+  // ---------- phone player position tracking ----------
+  function notePhonePos(p) {
+    if (typeof p !== 'number' || p === pLast) return;
+    pLast = p;
+    pAt = Date.now();
+  }
+  window.addEventListener('message', function (e) {
+    if (e.origin !== 'https://www.youtube.com') return;
+    var d;
+    try { d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch (x) { return; }
+    if (d && d.event === 'infoDelivery' && d.info && typeof d.info.currentTime === 'number') {
+      notePhonePos(d.info.currentTime);
+    }
+  });
+  setInterval(function () {
+    if (!phoneReady) return;
+    try { notePhonePos(phone.getCurrentTime()); } catch (e) {}
+  }, 50);
+
+  function phoneEst() {
+    if (phoneState !== 1 || !pAt) return null;
+    var age = Date.now() - pAt;
+    if (age > 2000) return null;
+    return pLast + (age / 1000) * phoneRate;
+  }
+  function phonePosLoose() {
+    var est = phoneEst();
+    return est === null ? pLast : est;
+  }
+
+  // ---------- sync engine wiring ----------
+  var engine = new SyncEngine({
+    now: function () { return Date.now(); },
+    phoneEst: phoneEst,
+    seek: function (sec) { own(); pAt = 0; phone.seekTo(sec, true); },
+    setRate: function (r) { try { phone.setPlaybackRate(r); } catch (e) {} },
+    rates: function () { try { return phone.getAvailablePlaybackRates(); } catch (e) { return [1]; } },
+    after: function (t, fn) { setTimeout(fn, t); },
+    report: function (r) { lastReport = r; renderSync(); }
+  });
+  engine.adj = Number(store('ss_adj')) || 0;
+
+  function own() { ownUntil = Date.now() + 1200; }
+
+  // ---------- YouTube player on the phone ----------
+  window.onYouTubeIframeAPIReady = function () {
+    phone = new YT.Player('player', {
+      width: '100%', height: '100%',
+      host: 'https://www.youtube.com',
+      playerVars: { playsinline: 1, rel: 0, origin: location.origin },
+      events: {
+        onReady: function () {
+          phoneReady = true;
+          if (pendingLoad) { var p = pendingLoad; pendingLoad = null; loadPhone(p.id, p.start); }
+        },
+        onStateChange: onPhoneState,
+        onPlaybackRateChange: function (e) { phoneRate = e.data || 1; },
+        onAutoplayBlocked: function () { say('Tap the video once to switch the sound on.'); },
+        onError: function (e) {
+          var text = (e.data === 101 || e.data === 150)
+            ? 'The owner of this video does not allow it to play outside YouTube. Try another video.'
+            : 'YouTube could not play that video (error ' + e.data + ').';
+          say(text);
+        }
+      }
+    });
+  };
+  (function () {
+    var tag = document.createElement('script');
+    tag.src = 'https://www.youtube.com/iframe_api';
+    document.head.appendChild(tag);
+  })();
+
+  function loadPhone(id, start) {
+    phoneVid = id;
+    if (!phoneReady) { pendingLoad = { id: id, start: start }; return; }
+    own();
+    pAt = 0; pLast = start || 0;
+    engine.reset(1500);
+    engine.forgetSeek();
+    phone.loadVideoById({ videoId: id, startSeconds: start || 0 });
+  }
+
+  function onPhoneState(e) {
+    var prev = phoneState;
+    phoneState = e.data;
+    if (phoneState !== 1) engine.reset(0);
+    if (phoneState === 1) say('');
+    updateWakeLock();
+    renderTransport();
+
+    // A change we did not cause = the user tapped the video itself. Pass it on to the TV.
+    if (session && Date.now() > ownUntil && tv) {
+      if (phoneState === 2 && tv.s === 1 && prev === 1) { userHold = Date.now() + 1500; sendTv({ t: 'pause' }); }
+      else if (phoneState === 1 && tv.s === 2) { userHold = Date.now() + 1500; sendTv({ t: 'play' }); }
+    }
+  }
+
+  // ---------- Cast (TV) connection ----------
+  function sendTv(msg) {
+    if (!session) return;
+    try {
+      var p = session.sendMessage(NS, msg);
+      if (p && p.catch) p.catch(function () {});
+    } catch (e) {}
+  }
+
+  function ping() { sendTv({ t: 'ping', c: Date.now() }); }
+
+  function onTvMessage(ns, text) {
+    var m;
+    try { m = typeof text === 'string' ? JSON.parse(text) : text; } catch (e) { return; }
+    if (!m) return;
+    if (m.t === 'pong') return onPong(m);
+    if (m.t === 'st') return onTvStatus(m);
+    if (m.t === 'err') { say('TV: ' + (m.text || ('YouTube error ' + m.code))); }
+  }
+
+  // Work out the difference between the TV's clock and the phone's clock.
+  function onPong(m) {
+    var now = Date.now();
+    var rtt = now - m.c;
+    if (rtt < 0 || rtt > 2000) return;
+    clockSamples.push({ rtt: rtt, off: m.r - (m.c + rtt / 2) });
+    if (clockSamples.length > 12) clockSamples.shift();
+    var best = clockSamples[0];
+    for (var i = 1; i < clockSamples.length; i++) if (clockSamples[i].rtt < best.rtt) best = clockSamples[i];
+    clockOff = best.off;
+    clockOk = clockSamples.length >= 3;
+  }
+
+  function tvPosNow(m) {
+    if (!m) return null;
+    if (m.s !== 1) return m.p;
+    if (!m.a) return null;
+    var age = Date.now() + clockOff - m.a;
+    if (age > 2500 || age < -500) return null;
+    return m.p + age / 1000;
+  }
+
+  function onTvStatus(m) {
+    var now = Date.now();
+    tv = m; tvAt = now;
+
+    // Follow whatever video the TV is showing.
+    if (m.v && m.v !== phoneVid && now > loadHold) {
+      loadPhone(m.v, tvPosNow(m) || 0);
+    }
+
+    // Follow play / pause.
+    if (now > userHold && phoneReady && phoneVid && m.v === phoneVid) {
+      if (m.s === 3) { if (!tvBufSince) tvBufSince = now; } else tvBufSince = 0;
+      var phonePlaying = (phoneState === 1 || phoneState === 3);
+      if (m.s === 1 && !phonePlaying) { own(); phone.playVideo(); }
+      else if (m.s === 2 && phonePlaying) { own(); phone.pauseVideo(); }
+      else if (m.s === 3 && phonePlaying && now - tvBufSince > 700) { own(); phone.pauseVideo(); }
+    }
+
+    // Keep position in step.
+    if (m.s === 1 && phoneState === 1 && clockOk && m.v === phoneVid) {
+      var pos = tvPosNow(m);
+      if (pos !== null) engine.sample(pos);
+    }
+
+    renderTransport();
+    renderSync();
+    renderDebug();
+  }
+
+  function attach(s) {
+    session = s;
+    tv = null; clockSamples = []; clockOk = false;
+    s.addMessageListener(NS, onTvMessage);
+    var name = '';
+    try { name = s.getCastDevice().friendlyName; } catch (e) {}
+    $('pill').textContent = name ? 'TV: ' + name : 'TV connected';
+    $('pill').className = 'on';
+    clearInterval(pingTimer);
+    ping(); setTimeout(ping, 300); setTimeout(ping, 600);
+    pingTimer = setInterval(ping, 2000);
+    // If a video is already loaded here, put it on the TV at the same spot.
+    setTimeout(function () {
+      if (session && phoneVid && (!tv || !tv.v)) {
+        loadHold = Date.now() + 3000;
+        sendTv({ t: 'load', v: phoneVid, s: phonePosLoose() });
+      }
+    }, 1200);
+    renderSync();
+  }
+
+  function detach() {
+    session = null; tv = null; clockOk = false;
+    clearInterval(pingTimer);
+    $('pill').textContent = 'Phone only';
+    $('pill').className = '';
+    try { phone.setPlaybackRate(1); } catch (e) {}
+    renderSync();
+  }
+
+  function initCast() {
+    var C = cast.framework;
+    var cctx = C.CastContext.getInstance();
+    cctx.setOptions({
+      receiverApplicationId: APP_ID,
+      autoJoinPolicy: chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED
+    });
+    cctx.addEventListener(C.CastContextEventType.SESSION_STATE_CHANGED, function (e) {
+      if (e.sessionState === C.SessionState.SESSION_STARTED || e.sessionState === C.SessionState.SESSION_RESUMED) {
+        attach(cctx.getCurrentSession());
+      } else if (e.sessionState === C.SessionState.SESSION_ENDED) {
+        detach();
+      } else if (e.sessionState === C.SessionState.SESSION_START_FAILED) {
+        say('Could not start the TV app. Check the App ID, and that the Chromecast is registered as a test device.');
+      }
+    });
+    $('castBtn').className = '';
+    $('castNote').textContent = 'App ID ' + APP_ID + ' saved. Tap the Cast icon at the top to connect.';
+    var existing = cctx.getCurrentSession();
+    if (existing) attach(existing);
+  }
+
+  window.__onGCastApiAvailable = function (available) {
+    if (!APP_ID) return;
+    if (available) initCast();
+    else $('castNote').textContent = 'Casting is not available in this browser. Use Chrome on Android.';
+  };
+
+  // ---------- controls ----------
+  function doLoad() {
+    var link = parseLink($('url').value);
+    if (!link) { say('That does not look like a YouTube link.'); return; }
+    say('');
+    loadPhone(link.id, link.start);
+    if (session) {
+      loadHold = Date.now() + 3000;
+      userHold = Date.now() + 1500;
+      sendTv({ t: 'load', v: link.id, s: link.start });
+    }
+  }
+
+  function doPlayPause() {
+    if (!phoneReady || !phoneVid) return;
+    var playing = session && tv ? tv.s === 1 : (phoneState === 1 || phoneState === 3);
+    userHold = Date.now() + 1500;
+    own();
+    if (playing) { phone.pauseVideo(); sendTv({ t: 'pause' }); }
+    else { phone.playVideo(); sendTv({ t: 'play' }); }   // called from a tap, so sound is allowed
+  }
+
+  function seekTo(sec) {
+    sec = Math.max(0, sec);
+    if (session && tv) {
+      sendTv({ t: 'seek', p: sec });
+      own(); pAt = 0;
+      engine.reset(600);
+      try { phone.seekTo(sec, true); } catch (e) {}
+    } else if (phoneReady) {
+      own(); pAt = 0;
+      phone.seekTo(sec, true);
+    }
+  }
+
+  function currentPos() {
+    if (session && tv) { var p = tvPosNow(tv); return p === null ? tv.p : p; }
+    return phonePosLoose();
+  }
+  function currentDur() {
+    if (session && tv && tv.d) return tv.d;
+    try { return phoneReady ? (phone.getDuration() || 0) : 0; } catch (e) { return 0; }
+  }
+
+  function nudge(stepMs) {
+    if (session) {
+      // Connected: change the standing offset; the engine does the rest.
+      engine.adj = Math.max(-3000, Math.min(3000, engine.adj + stepMs));
+      store('ss_adj', String(engine.adj));
+      engine.reset(0);
+    } else if (phoneReady && phoneVid) {
+      // Manual: shift the phone player right now by briefly playing faster or slower.
+      // (Jumping would be less accurate, because the player stalls for a moment after a jump.)
+      manualNudge += stepMs;
+      manualDebt += stepMs;
+      runManualDebt();
+    }
+    renderSync();
+  }
+
+  function runManualDebt() {
+    if (manualBusy || !manualDebt) return;
+    var debt = manualDebt;
+    manualDebt = 0;
+    var big = Math.abs(debt) > 100;
+    var rate = debt > 0 ? (big ? 1.5 : 1.25) : (big ? 0.5 : 0.75);
+    var gainPerSec = Math.abs(rate - 1);                 // seconds gained per second played
+    var dur = Math.abs(debt) / gainPerSec;               // ms
+    manualBusy = true;
+    try { phone.setPlaybackRate(rate); } catch (e) {}
+    setTimeout(function () {
+      try { phone.setPlaybackRate(1); } catch (e) {}
+      manualBusy = false;
+      runManualDebt();
+    }, dur);
+  }
+
+  $('loadBtn').addEventListener('click', doLoad);
+  $('url').addEventListener('keydown', function (e) { if (e.key === 'Enter') doLoad(); });
+  $('pasteBtn').addEventListener('click', function () {
+    if (navigator.clipboard && navigator.clipboard.readText) {
+      navigator.clipboard.readText().then(function (t) { if (t) $('url').value = t.trim(); })
+        .catch(function () { $('url').focus(); });
+    } else $('url').focus();
+  });
+  $('playBtn').addEventListener('click', doPlayPause);
+  $('backBtn').addEventListener('click', function () { seekTo(currentPos() - 10); });
+  $('fwdBtn').addEventListener('click', function () { seekTo(currentPos() + 10); });
+  $('seek').addEventListener('input', function () { dragging = true; });
+  $('seek').addEventListener('change', function () {
+    dragging = false;
+    var d = currentDur();
+    if (d) seekTo((Number($('seek').value) / 1000) * d);
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-nudge]'), function (b) {
+    b.addEventListener('click', function () { nudge(Number(b.getAttribute('data-nudge'))); });
+  });
+  $('adjReset').addEventListener('click', function () {
+    if (session) { engine.adj = 0; store('ss_adj', '0'); engine.reset(0); }
+    manualNudge = 0;
+    renderSync();
+  });
+  $('appId').value = APP_ID;
+  $('appSave').addEventListener('click', function () {
+    var v = $('appId').value.toUpperCase().trim();
+    if (v && !/^[A-F0-9]{8}$/.test(v)) { $('castNote').textContent = 'An App ID is 8 characters, digits and A to F only.'; return; }
+    try { if (v) localStorage.setItem('ss_app', v); else localStorage.removeItem('ss_app'); } catch (e) {}
+    location.href = location.pathname;   // reload so the Cast library picks it up
+  });
+
+  // ---------- keep the screen awake while playing (audio stops if the screen locks) ----------
+  function updateWakeLock() {
+    var want = phoneState === 1 || phoneState === 3;
+    if (!('wakeLock' in navigator)) return;
+    if (want && !wakeLock) {
+      navigator.wakeLock.request('screen').then(function (l) {
+        wakeLock = l;
+        l.addEventListener('release', function () { wakeLock = null; });
+      }).catch(function () {});
+    } else if (!want && wakeLock) {
+      wakeLock.release().catch(function () {});
+      wakeLock = null;
+    }
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') updateWakeLock();
+  });
+
+  // ---------- rendering ----------
+  function renderTransport() {
+    var playing = session && tv ? tv.s === 1 : (phoneState === 1 || phoneState === 3);
+    $('playBtn').textContent = playing ? 'Pause' : 'Play';
+    var d = currentDur(), p = currentPos();
+    $('tNow').textContent = fmt(p);
+    $('tDur').textContent = fmt(d);
+    if (!dragging && d) $('seek').value = String(Math.round((p / d) * 1000));
+  }
+
+  function renderSync() {
+    var line = $('syncLine'), sub = $('syncSub');
+    if (!session) {
+      line.className = 'off';
+      line.textContent = 'Not connected to a TV';
+      sub.textContent = 'Manual mode: start the video on the TV yourself, mute the TV, then nudge.';
+      $('adjText').textContent = 'Nudged: ' + (manualNudge > 0 ? '+' : '') + manualNudge + ' ms';
+      return;
+    }
+    $('adjText').textContent = 'Offset: ' + (engine.adj > 0 ? '+' : '') + engine.adj + ' ms (saved)';
+    if (!tv || !tv.v) { line.className = 'off'; line.textContent = 'TV ready'; sub.textContent = 'Load a video to start.'; return; }
+    if (!clockOk) { line.className = 'busy'; line.textContent = 'Measuring the connection...'; sub.textContent = ''; return; }
+    if (tv.s !== 1 || phoneState !== 1) {
+      line.className = 'off';
+      line.textContent = tv.s === 2 ? 'Paused' : (tv.s === 3 ? 'TV is buffering...' : 'Waiting for playback...');
+      sub.textContent = '';
+      return;
+    }
+    var r = lastReport;
+    if (!r) { line.className = 'busy'; line.textContent = 'Lining up...'; sub.textContent = ''; return; }
+    if (r.act === 'ok') { line.className = 'good'; line.textContent = 'In sync'; }
+    else if (r.act === 'nudge') { line.className = 'busy'; line.textContent = 'Fine-tuning...'; }
+    else { line.className = 'busy'; line.textContent = 'Jumping to the TV position...'; }
+    sub.textContent = 'Last measured gap: ' + ms(r.med) + ' (positive = phone ahead)';
+  }
+
+  function renderDebug() {
+    var best = null;
+    for (var i = 0; i < clockSamples.length; i++) if (!best || clockSamples[i].rtt < best.rtt) best = clockSamples[i];
+    $('dbg').textContent = [
+      'app id:        ' + (APP_ID || 'none'),
+      'tv state:      ' + (tv ? tv.s : '-') + '   phone state: ' + phoneState,
+      'tv video:      ' + (tv && tv.v ? tv.v : '-'),
+      'round trip:    ' + (best ? best.rtt + ' ms' : '-'),
+      'clock offset:  ' + Math.round(clockOff) + ' ms',
+      'tv sample age: ' + (tv && tv.a ? Math.round(Date.now() + clockOff - tv.a) + ' ms' : '-'),
+      'ph sample age: ' + (pAt ? (Date.now() - pAt) + ' ms' : '-'),
+      'last gap:      ' + (lastReport ? ms(lastReport.med) + ' (' + lastReport.act + ')' : '-'),
+      'jump lead:     ' + Math.round(engine.seekLead * 1000) + ' ms',
+      'user offset:   ' + engine.adj + ' ms'
+    ].join(String.fromCharCode(10));
+  }
+
+  setInterval(function () {
+    renderTransport();
+    if (!session) renderDebug();
+    // If the TV goes quiet for 5 s, say so.
+    if (session && tvAt && Date.now() - tvAt > 5000) {
+      $('syncLine').className = 'busy';
+      $('syncLine').textContent = 'Lost contact with the TV...';
+    }
+  }, 500);
+
+  if (!APP_ID) $('castNote').textContent = 'No App ID saved yet: manual mode.';
+  renderSync();
+  renderDebug();
+})();
+</script>
+<script src="https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1"></script>
+</body>
+</html>
