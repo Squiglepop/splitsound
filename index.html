@@ -122,6 +122,10 @@
     <button id="appSave" type="button">Save</button>
   </div>
   <p id="castNote" class="small"></p>
+  <div class="row hidden" id="connectRow" style="margin-top:10px">
+    <button id="connectBtn" type="button" class="primary wide">Connect to TV</button>
+  </div>
+  <p id="castState" class="small" role="status"></p>
 </section>
 
 <details class="card">
@@ -176,6 +180,16 @@
     return id ? { id: id, start: start } : null;
   }
 
+  // Casting from a web page only works in real Chrome. Samsung Internet and in-app windows look similar but cannot.
+  function browserName() {
+    var u = navigator.userAgent, m = /Chrome[/]([0-9]+)/.exec(u);
+    if (/SamsungBrowser/.test(u)) return { ok: false, name: 'Samsung Internet' };
+    if (/EdgA|OPR[/]|Firefox|DuckDuckGo|Brave/.test(u)) return { ok: false, name: 'another browser' };
+    if (/; wv[)]/.test(u)) return { ok: false, name: 'an in-app window' };
+    if (!m) return { ok: false, name: 'not Chrome' };
+    return { ok: true, name: 'Chrome ' + m[1] + (/Android/.test(u) ? ' on Android' : '') };
+  }
+
   // ---------- state ----------
   var params = new URLSearchParams(location.search);
   var APP_ID = (params.get('app') || store('ss_app') || '').toUpperCase().trim();
@@ -198,6 +212,7 @@
   var lastReport = null;
   var manualNudge = 0, manualDebt = 0, manualBusy = false;
   var dragging = false;
+  var castLib = 'not loaded', castStateName = '-', castError = '';
   var wakeLock = null;
 
   // ---------- phone player position tracking ----------
@@ -416,16 +431,61 @@
       }
     });
     $('castBtn').className = '';
-    $('castNote').textContent = 'App ID ' + APP_ID + ' saved. Tap the Cast icon at the top to connect.';
+    $('connectRow').className = 'row';
+    $('castNote').textContent = 'App ID ' + APP_ID + ' saved.';
+
+    // Say plainly what Chrome can see. (The Cast icon hides itself when no Chromecast is found.)
+    function showCastState(state) {
+      castStateName = state;
+      var S = C.CastState, text;
+      if (state === S.NO_DEVICES_AVAILABLE) {
+        text = 'Chrome cannot see a Chromecast that will run this app. Check: phone VPN paused, phone on the same ' +
+               'Wi-Fi as the Chromecast, and the Chromecast restarted (power out and in) since you registered it.';
+      } else if (state === S.NOT_CONNECTED) text = 'Chromecast found. Tap Connect to TV.';
+      else if (state === S.CONNECTING) text = 'Connecting...';
+      else if (state === S.CONNECTED) text = 'Connected.';
+      else text = 'Cast state: ' + state;
+      $('castState').textContent = text;
+      $('connectBtn').textContent = state === S.CONNECTED ? 'Disconnect TV' : 'Connect to TV';
+      renderDebug();
+    }
+    cctx.addEventListener(C.CastContextEventType.CAST_STATE_CHANGED, function (e) { showCastState(e.castState); });
+    showCastState(cctx.getCastState());
+
+    $('connectBtn').addEventListener('click', function () {
+      if (cctx.getCurrentSession()) { cctx.endCurrentSession(true); return; }
+      castError = '';
+      var p = cctx.requestSession();
+      if (p && p.then) p.then(function (err) {
+        if (err) { castError = String(err); $('castState').textContent = 'Could not connect (' + castError + ').'; renderDebug(); }
+      }, function (err) {
+        castError = String(err && err.code ? err.code : err);
+        if (castError !== 'cancel') $('castState').textContent = 'Could not connect (' + castError + ').';
+        renderDebug();
+      });
+    });
+
     var existing = cctx.getCurrentSession();
     if (existing) attach(existing);
   }
 
-  window.__onGCastApiAvailable = function (available) {
+  window.__onGCastApiAvailable = function (available, reason) {
+    castLib = available ? 'loaded' : ('unavailable' + (reason ? ': ' + reason : ''));
     if (!APP_ID) return;
-    if (available) initCast();
-    else $('castNote').textContent = 'Casting is not available in this browser. Use Chrome on Android.';
+    if (available) {
+      try { initCast(); }
+      catch (e) { castLib = 'error: ' + e.message; $('castNote').textContent = 'Cast setup failed: ' + e.message; }
+    } else {
+      $('castNote').textContent = 'Casting is not available in this browser. Use Chrome on Android.';
+    }
+    renderDebug();
   };
+  setTimeout(function () {
+    if (APP_ID && castLib === 'not loaded') {
+      $('castNote').textContent = 'The Cast library has not loaded. Use Chrome (not another browser or an in-app window) and reload.';
+      renderDebug();
+    }
+  }, 6000);
 
   // ---------- controls ----------
   function doLoad() {
@@ -596,6 +656,9 @@
     for (var i = 0; i < clockSamples.length; i++) if (!best || clockSamples[i].rtt < best.rtt) best = clockSamples[i];
     $('dbg').textContent = [
       'app id:        ' + (APP_ID || 'none'),
+      'cast library:  ' + castLib,
+      'cast state:    ' + castStateName + (castError ? '   last error: ' + castError : ''),
+      'browser:       ' + browserName().name,
       'tv state:      ' + (tv ? tv.s : '-') + '   phone state: ' + phoneState,
       'tv video:      ' + (tv && tv.v ? tv.v : '-'),
       'round trip:    ' + (best ? best.rtt + ' ms' : '-'),
@@ -619,6 +682,10 @@
   }, 500);
 
   if (!APP_ID) $('castNote').textContent = 'No App ID saved yet: manual mode.';
+  if (APP_ID && !browserName().ok) {
+    $('castNote').textContent = 'This page is open in ' + browserName().name + ', which cannot cast. ' +
+      'Open it in the Chrome app instead: copy the address, open Chrome, and paste it there.';
+  }
   renderSync();
   renderDebug();
 })();
