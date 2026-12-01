@@ -87,9 +87,16 @@
   }, 40);
 
   function status() {
-    var dur = 0;
-    if (playerReady) { try { dur = player.getDuration() || 0; } catch (e) {} }
-    return { t: 'st', s: state, p: lastPos, a: lastAt, v: vid, d: dur, n: Date.now() };
+    var dur = 0, pv = null;
+    if (playerReady) {
+      try { dur = player.getDuration() || 0; } catch (e) {}
+      // During an ad the player reports the ad's own id and length. The phone uses that to spot ads.
+      try {
+        var vd = player.getVideoData ? player.getVideoData() : null;
+        if (vd && vd.video_id) pv = vd.video_id;
+      } catch (e) {}
+    }
+    return { t: 'st', s: state, p: lastPos, a: lastAt, v: vid, d: dur, pv: pv, n: Date.now() };
   }
 
   setInterval(function () { send(status()); }, STATUS_EVERY_MS);

@@ -214,6 +214,8 @@
   var dragging = false;
   var castLib = 'not loaded', castStateName = '-', castError = '';
   var visChangedAt = 0, bgTries = 0, lastBgTry = 0, bgNote = 'not tested yet';
+  var tvBadSince = 0, tvAd = false, tvGood = false, shownPos = 0, playSince = 0;
+  var tvLog = [], tvLogSig = '';
   var wakeLock = null;
 
   // ---------- phone player position tracking ----------
@@ -325,7 +327,11 @@
     var prev = phoneState;
     phoneState = e.data;
     if (phoneState !== 1) engine.reset(0);
-    if (phoneState === 1) say('');
+    if (phoneState === 1) { say(''); if (!playSince) playSince = Date.now(); }
+    else if (phoneState !== 3) {
+      if (playSince && Date.now() - playSince > 3000) bgTries = 0;   // it had been playing fine
+      playSince = 0;
+    }
     updateWakeLock();
     renderTransport();
 
@@ -387,6 +393,30 @@
     return m.p + age / 1000;
   }
 
+  // Is the TV showing an advert instead of the video? The TV player is not signed in, so it gets ads.
+  // During an ad it reports the ad's id, or a length that is nothing like the real video's length.
+  function tvAdNow(m, phoneDur) {
+    if (!m || !m.v) return false;
+    if (m.pv && m.pv !== m.v) return true;
+    if (phoneDur > 0 && m.d > 0) {
+      var diff = Math.abs(m.d - phoneDur);
+      if (diff > 1.5 && diff / phoneDur > 0.03) return true;
+    }
+    return false;
+  }
+
+  function logTv(m) {
+    var sig = m.s + '|' + (tvAd ? 'ad' : '') + '|' + (m.pv || '') + '|' + Math.round(m.d || 0);
+    if (sig === tvLogSig) return;
+    tvLogSig = sig;
+    var t = new Date();
+    var two = function (n) { return (n < 10 ? '0' : '') + n; };
+    tvLog.push(two(t.getHours()) + ':' + two(t.getMinutes()) + ':' + two(t.getSeconds()) +
+      ' state ' + m.s + (tvAd ? ' AD' : '') + ' pos ' + (m.p || 0).toFixed(1) + ' len ' + Math.round(m.d || 0) +
+      (m.pv && m.pv !== m.v ? ' id ' + m.pv : ''));
+    if (tvLog.length > 10) tvLog.shift();
+  }
+
   function onTvStatus(m) {
     var now = Date.now();
     tv = m; tvAt = now;
@@ -396,23 +426,36 @@
       loadPhone(m.v, tvPosNow(m) || 0);
     }
 
+    // "Good" = the TV is really playing the video itself right now: not an ad, not stalled, not paused.
+    var phoneDur = 0;
+    try { phoneDur = (phoneReady && phoneVid === m.v) ? (phone.getDuration() || 0) : 0; } catch (e) {}
+    var pos = m.s === 1 ? tvPosNow(m) : null;
+    tvAd = tvAdNow(m, phoneDur);
+    tvGood = m.s === 1 && !tvAd && pos !== null;
+    if (tvGood) shownPos = pos;
+    else if (m.s === 2 && !tvAd) shownPos = m.p;
+    logTv(m);
+
     // Follow play / pause.
     if (now > userHold && phoneReady && phoneVid && m.v === phoneVid) {
-      if (m.s === 3) { if (!tvBufSince) tvBufSince = now; } else tvBufSince = 0;
       var phonePlaying = (phoneState === 1 || phoneState === 3);
-      if (m.s === 1 && !phonePlaying) {
-        if (pageHidden()) tryBackgroundResume();
-        else { own(); phone.playVideo(); }
+      if (tvGood) {
+        tvBadSince = 0;
+        if (!phonePlaying) {
+          if (pageHidden()) tryBackgroundResume();
+          else { own(); phone.playVideo(); }
+        }
+      } else {
+        if (!tvBadSince) tvBadSince = now;
+        // Paused on purpose: stop at once. Ad, buffering or a stall: give it a moment first.
+        var wait = (m.s === 2 && !tvAd) ? 0 : 700;
+        if (phonePlaying && now - tvBadSince >= wait) { own(); phone.pauseVideo(); }
       }
-      else if (m.s === 2 && phonePlaying) { own(); phone.pauseVideo(); }
-      else if (m.s === 3 && phonePlaying && now - tvBufSince > 700) { own(); phone.pauseVideo(); }
     }
 
-    // Keep position in step.
-    if (m.s === 1 && phoneState === 1 && clockOk && m.v === phoneVid) {
-      var pos = tvPosNow(m);
-      if (pos !== null) engine.sample(pos);
-    }
+    // Keep position in step, but only against the real video.
+    if (tvGood && phoneState === 1 && clockOk && m.v === phoneVid) engine.sample(pos);
+    else if (!tvGood) engine.reset(0);
 
     renderTransport();
     renderSync();
@@ -558,12 +601,17 @@
   }
 
   function currentPos() {
-    if (session && tv) { var p = tvPosNow(tv); return p === null ? tv.p : p; }
+    if (session && tv) {
+      if (tvGood) { var p = tvPosNow(tv); if (p !== null) return p; }
+      return shownPos;
+    }
     return phonePosLoose();
   }
   function currentDur() {
-    if (session && tv && tv.d) return tv.d;
-    try { return phoneReady ? (phone.getDuration() || 0) : 0; } catch (e) { return 0; }
+    var pd = 0;
+    try { pd = phoneReady ? (phone.getDuration() || 0) : 0; } catch (e) {}
+    if (pd) return pd;
+    return (session && tv && tv.d && !tvAd) ? tv.d : 0;
   }
 
   function nudge(stepMs) {
@@ -672,6 +720,12 @@
     $('adjText').textContent = 'Offset: ' + (engine.adj > 0 ? '+' : '') + engine.adj + ' ms (saved)';
     if (!tv || !tv.v) { line.className = 'off'; line.textContent = 'TV ready'; sub.textContent = 'Load a video to start.'; return; }
     if (!clockOk) { line.className = 'busy'; line.textContent = 'Measuring the connection...'; sub.textContent = ''; return; }
+    if (tvAd) {
+      line.className = 'busy';
+      line.textContent = 'The TV is showing an ad';
+      sub.textContent = 'Sound picks up again when the video resumes.';
+      return;
+    }
     if (tv.s !== 1 || phoneState !== 1) {
       line.className = 'off';
       line.textContent = tv.s === 2 ? 'Paused' : (tv.s === 3 ? 'TV is buffering...' : 'Waiting for playback...');
@@ -703,8 +757,9 @@
       'ph sample age: ' + (pAt ? (Date.now() - pAt) + ' ms' : '-'),
       'last gap:      ' + (lastReport ? ms(lastReport.med) + ' (' + lastReport.act + ')' : '-'),
       'jump lead:     ' + Math.round(engine.seekLead * 1000) + ' ms',
-      'user offset:   ' + engine.adj + ' ms'
-    ].join(String.fromCharCode(10));
+      'user offset:   ' + engine.adj + ' ms',
+      'tv log (state, position, length):'
+    ].concat(tvLog.length ? tvLog : ['  -']).join(String.fromCharCode(10));
   }
 
   setInterval(function () {
